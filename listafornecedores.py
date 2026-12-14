@@ -53,15 +53,20 @@ if compras.empty:
 ref = compras.DATA_OF.max()
 minimo = compras.DATA_OF.min()
 
-st.markdown('''<style>.block-container {padding-top: 2.5rem; padding-bottom: 1.5rem;} [data-testid=stVerticalBlock] {gap: .65rem;} hr {margin: .7rem 0 !important;}</style>''', unsafe_allow_html=True)
-st.caption('OSBORNE / SUPRIMENTOS')
-st.title('Consulta de fornecedores')
-st.caption(f'Base ativa • Histórico de OFs de {minimo:%d/%m/%Y} a {ref:%d/%m/%Y} • Referência: última OF disponível')
+st.markdown("""<style>
+.block-container {max-width: 1450px; padding-top: 2.4rem; padding-bottom: 1rem;}
+[data-testid=stVerticalBlock] {gap: .7rem;}
+[data-testid=stDialog] [role=dialog] {width: min(1000px, 95vw); max-width: 95vw;}
+</style>""", unsafe_allow_html=True)
+st.caption('OSBORNE  /  SUPRIMENTOS')
+st.title('Painel de fornecedores')
+st.caption(f'Base ativa · Histórico de OFs: {minimo:%d/%m/%Y} a {ref:%d/%m/%Y}')
 if not tem_status:
-    st.warning('Base anterior sem STATUS_OF: os indicadores podem incluir OFs não confirmadas ou canceladas. Substitua pelo relatório da nova query para aplicar os status 4, 5 e 7.')
+    st.warning('Base sem STATUS_OF: não foi possível validar os status das OFs.')
 
 def limpar_filtros():
     st.session_state['busca'] = ''
+    st.session_state.pop('ultima_selecao_modal', None)
     st.session_state['situacao_av'] = 'Todos'
     st.session_state['faixas_av'] = []
     st.session_state['utilizacao'] = 'Todos'
@@ -72,17 +77,25 @@ def limpar_filtros():
         max(minimo, ref - pd.DateOffset(months=12)).date(), ref.date()
     )
 
-with st.sidebar:
-    st.header('Filtros')
-    st.button('Limpar filtros', use_container_width=True, on_click=limpar_filtros)
+busca_col, reset_col = st.columns([5,1], vertical_alignment='bottom')
+with busca_col:
     busca = st.text_input('Buscar fornecedor', key='busca', placeholder='Razão social, fantasia ou CPF/CNPJ')
-    uf = st.multiselect('UF do fornecedor', sorted(cadastro.UF_FORNECEDOR.unique()), key='uf', placeholder='Selecionar')
+with reset_col:
+    st.button('Limpar filtros', use_container_width=True, on_click=limpar_filtros)
+a,b,c,d = st.columns([1,2,1.5,2])
+with a:
+    uf = st.multiselect('UF', sorted(cadastro.UF_FORNECEDOR.unique()), key='uf', placeholder='Todas')
+with b:
     categorias = sorted({x.strip() for s in cadastro.CATEGORIAS_FORNECEDOR for x in s.split(',') if x.strip()})
-    cat = st.multiselect('Categoria cadastrada', categorias, key='cat', placeholder='Selecionar')
+    cat = st.multiselect('Categoria', categorias, key='cat', placeholder='Todas')
+with c:
+    tipo = st.multiselect('Tipo de compra', ['Material','Serviço','Não classificado'], key='tipo', placeholder='Todos', help='Classificação preliminar pelo usuário emissor da OF.')
+with d:
     periodo = st.date_input('Período das OFs', value=(max(minimo,ref-pd.DateOffset(months=12)).date(),ref.date()), min_value=minimo.date(), max_value=ref.date(), key='periodo', format='DD/MM/YYYY')
-    tipo = st.multiselect('Tipo de compra', ['Material','Serviço','Não classificado'], key='tipo', placeholder='Selecionar')
-    obra = st.multiselect('Empreendimento', sorted(compras.OBRA.unique()), key='obra', placeholder='Selecionar')
-    st.caption('Tipo de compra inferido pelo login gerador da OF. A classificação é preliminar.')
+with st.expander('Mais filtros', expanded=False):
+    obra = st.multiselect('Empreendimento', sorted(compras.OBRA.unique()), key='obra', placeholder='Todos')
+    situacao = st.radio('Utilização', ['Todos','Utilizado','Sem OF no período'],horizontal=True,key='utilizacao')
+    filtros_av = st.container()
 if len(periodo)!=2:
     st.info('Selecione a data final do período.'); st.stop()
 ini,fim = map(pd.Timestamp,periodo)
@@ -155,12 +168,16 @@ if ARQ_AV.exists():
         if av.CDG_FORNECEDOR.isna().any(): st.warning('Existem avaliações sem código cadastral; consulte a aba Pendencias.')
         av = av[av.CDG_FORNECEDOR.notna()]
     except Exception as e: st.warning(f'Não foi possível carregar avaliações: {e}')
-with st.sidebar:
-    st.subheader('Avaliações')
-    meses_av = st.multiselect('Mês da avaliação', sorted(av.MES_REFERENCIA.dropna().unique()), key='mes_av', placeholder='Selecionar')
-    obras_av = st.multiselect('Obra avaliadora', sorted(av.CDG_OBRA.dropna().unique()), key='obra_av', placeholder='Selecionar')
-    situacao_av = st.radio('Situação da avaliação', ['Todos','Avaliados','Não avaliados'], key='situacao_av')
-    faixas_av = st.multiselect('Classificação da avaliação', ['Muito bom','Bom','Regular','Ruim'], key='faixas_av', placeholder='Selecionar')
+with filtros_av:
+    a,b,c,d = st.columns(4)
+    with a:
+        meses_av = st.multiselect('Mês da avaliação', sorted(av.MES_REFERENCIA.dropna().unique()), key='mes_av', placeholder='Todos')
+    with b:
+        obras_av = st.multiselect('Obra avaliadora', sorted(av.CDG_OBRA.dropna().unique()), key='obra_av', placeholder='Todas')
+    with c:
+        situacao_av = st.selectbox('Situação da avaliação', ['Todos','Avaliados','Não avaliados'], key='situacao_av')
+    with d:
+        faixas_av = st.multiselect('Classificação da avaliação', ['Muito bom','Bom','Regular','Ruim'], key='faixas_av', placeholder='Todas')
     st.caption('Período de avaliação independente das datas das OFs.')
 if meses_av: av = av[av.MES_REFERENCIA.isin(meses_av)]
 if obras_av: av = av[av.CDG_OBRA.isin(obras_av)]
@@ -195,88 +212,85 @@ if situacao_av == 'Não avaliados': base = base[base.AVALIACAO.isna()]
 if faixas_av: base = base[base.FAIXA_AV.isin(faixas_av)]
 sel = sel[sel.CDG_FORNECEDOR.isin(base.CDG_FORNECEDOR)]
 validas = validas[validas.CDG_FORNECEDOR.isin(base.CDG_FORNECEDOR)]
-for col,(label,val) in zip(st.columns(5), [('Fornecedores na base',len(base)),('Utilizados',int(base.OFS_PERIODO.gt(0).sum())),('Material',int(base.OFS_MATERIAL.gt(0).sum())),('Serviço',int(base.OFS_SERVICO.gt(0).sum())),('OFs distintas',sel.CDG_OF.nunique())]):
-    with col.container(border=True): st.metric(label,numero(val))
-st.caption('Material e serviço podem incluir o mesmo fornecedor. Classificação baseada no usuário emissor das OFs do período selecionado.')
-st.divider()
-st.subheader('Lista de fornecedores')
-situacao = st.radio('Utilização', ['Todos','Utilizado','Sem OF no período'],horizontal=True,key='utilizacao')
 tab = (base if situacao == 'Todos' else base[base.SITUACAO.eq(situacao)]).sort_values(['OFS_PERIODO','RAZAO_SOCIAL'],ascending=[False,True]).reset_index(drop=True)
-campos = ['CDG_FORNECEDOR','RAZAO_SOCIAL','UF_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','ULTIMA_OF','AVALIACAO','QTD_AVALIACOES']
-rotulos = dict(zip(campos,['Código','Razão social','UF','Classificação','OFs','Última OF','Nota (1–4)','Avaliações']))
+campos = ['RAZAO_SOCIAL','UF_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','AVALIACAO']
+rotulos = dict(zip(campos,['Fornecedor','UF','Tipo','OFs','Nota (1–4)']))
 visual = tab[campos].rename(columns=rotulos).copy()
-visual['Código'] = visual['Código'].astype(str).str.lstrip('0').replace('', '0')
-visual['Última OF'] = visual['Última OF'].dt.strftime('%d/%m/%Y').fillna('—')
 visual['Nota (1–4)'] = visual['Nota (1–4)'].map(fmt_nota)
 cores = tab.AVALIACAO.map(estilo_nota)
 estilizado = visual.style.apply(lambda col: cores.tolist(), subset=['Nota (1–4)'])
-st.caption(f'{numero(len(tab))} fornecedor(es) encontrado(s) • Selecione uma linha para consultar a ficha.')
 import hashlib
-assinatura = hashlib.sha256('|'.join(tab.CDG_FORNECEDOR.astype(str)).encode()).hexdigest()[:16]
-evento = st.dataframe(estilizado,hide_index=True,use_container_width=True,height=min(570,38+35*max(1,len(visual))),column_config={'Razão social':st.column_config.TextColumn('Razão social',width='large')},on_select='rerun',selection_mode='single-row',key=f"lista_{assinatura}_{st.session_state.get('geracao_tabela',0)}")
-# Exportação mantém os campos complementares, sem dados de contato.
-extras = ['NOME_FANTASIA','CPF_CNPJ','CIDADE','MUNICIPIO','CATEGORIAS_FORNECEDOR','OFS_MATERIAL','OFS_SERVICO','OFS_NAO_CLASSIFICADAS','DATA_CADASTRO','OBRAS_AVALIADORAS','FAIXA_AV']
-exportar(tab[[c for c in campos+extras if c in tab]].rename(columns=rotulos),'consulta_fornecedores.xlsx')
-st.divider()
-st.subheader('Ficha do fornecedor')
-linhas = evento.selection.rows
+assinatura = hashlib.sha256(pd.util.hash_pandas_object(tab[['CDG_FORNECEDOR',*campos]],index=False).values.tobytes()).hexdigest()[:16]
+chave = f"lista_{assinatura}_{st.session_state.get('geracao_tabela',0)}"
+extras = ['CDG_FORNECEDOR','NOME_FANTASIA','CPF_CNPJ','CIDADE','MUNICIPIO','CATEGORIAS_FORNECEDOR','OFS_MATERIAL','OFS_SERVICO','OFS_NAO_CLASSIFICADAS','DATA_CADASTRO','ULTIMA_OF','QTD_AVALIACOES','OBRAS_AVALIADORAS','FAIXA_AV']
+a,b = st.columns([5,1],vertical_alignment='center')
+with a:
+    st.subheader('Fornecedores')
+    st.caption(f'{numero(len(tab))} encontrados · Selecione uma linha para abrir os detalhes.')
+with b:
+    exportar(tab[[c for c in campos+extras if c in tab]].rename(columns=rotulos),'consulta_fornecedores.xlsx')
+
+@st.dialog('Detalhes do fornecedor', width='large')
+def abrir_ficha(registro, ficha):
+    def dado(campo):
+        v=registro.get(campo)
+        return '—' if pd.isna(v) or v=='' else str(v)
+    st.subheader(dado('RAZAO_SOCIAL'))
+    st.caption(f"{dado('UF_FORNECEDOR')} · {dado('CLASSIFICACAO')} · Código {dado('CDG_FORNECEDOR').lstrip('0')}")
+    a,b,c=st.columns(3)
+    a.metric('OFs no período',numero(registro.OFS_PERIODO))
+    b.metric('Nota consolidada',fmt_nota(registro.AVALIACAO)+' / 4' if pd.notna(registro.AVALIACAO) else '—')
+    c.metric('Avaliações',numero(registro.QTD_AVALIACOES))
+    a,b=st.columns([1,1.6])
+    with a:
+        st.markdown('**Histórico de compras**')
+        for nome,campo in [('Material','OFS_MATERIAL'),('Serviço','OFS_SERVICO'),('Não classificado','OFS_NAO_CLASSIFICADAS')]:
+            q=int(registro[campo])
+            if nome=='Não classificado' and not q: continue
+            st.caption(f'{nome} · {numero(q)} OFs')
+            st.progress(min(1,q/max(1,int(registro.OFS_PERIODO))))
+        st.caption('Última OF: '+(registro.ULTIMA_OF.strftime('%d/%m/%Y') if pd.notna(registro.ULTIMA_OF) else '—'))
+    with b:
+        st.markdown('**Desempenho qualitativo**')
+        if ficha.empty:
+            st.info('Sem avaliação válida para os filtros selecionados.')
+        else:
+            st.caption(f'{faixa(registro.AVALIACAO)} · {ficha.CDG_OBRA.nunique()} obra(s) avaliadora(s)')
+            medias=ficha[CRITERIOS].mean().reindex(CRITERIOS)
+            nomes=['Prazo','Segurança','Qualidade','Conformidade','Atendimento']
+            fig=go.Figure()
+            fig.add_bar(y=nomes,x=[4]*5,orientation='h',marker_color='#e9edf2',hoverinfo='skip',showlegend=False)
+            fig.add_bar(y=nomes,x=medias.fillna(0),orientation='h',marker_color=[cor_nota(v) for v in medias],text=[fmt_nota(v) if pd.notna(v) else '' for v in medias],textposition='inside',insidetextfont=dict(color='white'),hovertemplate='%{y}: %{text}<extra></extra>',showlegend=False)
+            for nome,v in zip(nomes,medias):
+                if pd.isna(v): fig.add_annotation(x=.08,y=nome,text='Sem avaliação',showarrow=False,xanchor='left',font=dict(color='#64748b'))
+            fig.update_layout(barmode='overlay',height=225,margin=dict(l=0,r=5,t=5,b=10),xaxis=dict(range=[0,4],dtick=1),yaxis=dict(autorange='reversed'))
+            st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+    with st.expander('Dados cadastrais'):
+        st.write('**Nome fantasia:**',dado('NOME_FANTASIA'))
+        st.write('**CPF/CNPJ:**',dado('CPF_CNPJ'))
+        st.write('**Cidade:**',dado('CIDADE'))
+        st.write('**Categorias:**',dado('CATEGORIAS_FORNECEDOR'))
+    if not ficha.empty:
+        with st.expander('Histórico das avaliações e observações'):
+            hist=ficha[['CDG_OBRA','MES_REFERENCIA',*CRITERIOS,'NOTA','OBSERVACOES']].sort_values('MES_REFERENCIA',ascending=False).copy()
+            for c in [*CRITERIOS,'NOTA']: hist[c]=hist[c].map(fmt_nota)
+            hist['OBSERVACOES']=hist.OBSERVACOES.fillna('—').replace('', '—')
+            hist=hist.rename(columns={'CDG_OBRA':'Obra','MES_REFERENCIA':'Referência','NOTA':'Nota','OBSERVACOES':'Observações',**dict(zip(CRITERIOS,['Prazo','Segurança','Qualidade','Conformidade','Atendimento']))})
+            st.dataframe(hist,hide_index=True,use_container_width=True)
+            st.caption('Média das avaliações individuais, com pesos iguais. Respostas vazias ou não aplicáveis não entram na média.')
+    if st.button('Fechar',use_container_width=True):
+        st.session_state['geracao_tabela']=st.session_state.get('geracao_tabela',0)+1
+        st.rerun()
+
 if tab.empty:
     st.info('Nenhum fornecedor encontrado.')
 else:
-    ids = tab.CDG_FORNECEDOR.tolist()
-    nomes = tab.set_index('CDG_FORNECEDOR').RAZAO_SOCIAL.to_dict()
-    if linhas and linhas[0] < len(tab): escolhido = ids[linhas[0]]
-    elif len(ids)==1: escolhido=ids[0]
-    else:
-        escolhido=st.selectbox('Fornecedor',ids,index=None,placeholder='Selecione um fornecedor',format_func=lambda x:f'{nomes[x]} ({str(x).lstrip("0")})',key=f'ficha_{assinatura}_{st.session_state.get("geracao_tabela",0)}')
-    if escolhido is None:
-        resumo = validas[validas.CDG_FORNECEDOR.isin(ids)]
-        a,b,c=st.columns(3)
-        a.metric('Fornecedores avaliados',resumo.CDG_FORNECEDOR.nunique())
-        b.metric('Avaliações recebidas',len(resumo))
-        c.metric('Nota média das avaliações',fmt_nota(resumo.NOTA.mean()))
-        st.info('Selecione um fornecedor na lista ou no campo acima.')
-        st.stop()
-    registro=tab[tab.CDG_FORNECEDOR.eq(escolhido)].iloc[0]
-    st.markdown(f'**{nomes[escolhido]}**')
-    with st.expander('Dados cadastrais e histórico de compras', expanded=True):
-        a,b,c=st.columns(3)
-        def dado(campo):
-            v=registro.get(campo)
-            return '—' if pd.isna(v) or v=='' else str(v)
-        a.write('**Código:** '+str(escolhido).lstrip('0')); a.write('**CPF/CNPJ:** '+dado('CPF_CNPJ'))
-        b.write('**Nome fantasia:** '+dado('NOME_FANTASIA')); b.write('**Cidade / UF:** '+dado('CIDADE')+' / '+dado('UF_FORNECEDOR'))
-        c.write('**OFs de material:** '+dado('OFS_MATERIAL')); c.write('**OFs de serviço:** '+dado('OFS_SERVICO'))
-        st.write('**Categorias:** '+dado('CATEGORIAS_FORNECEDOR'))
-    st.subheader('Avaliação do fornecedor')
-    ficha=validas[validas.CDG_FORNECEDOR.eq(escolhido)]
-    if ficha.empty:
-        st.info('Fornecedor sem avaliação válida para os filtros selecionados.')
-        st.stop()
-    a,b,c=st.columns(3)
-    nota = ficha.NOTA.mean()
-    with a.container(border=True):
-        st.metric('Nota consolidada',fmt_nota(nota)+' / 4')
-        st.markdown(f'<span style="color:{cor_nota(nota)}">{faixa(nota)}</span>',unsafe_allow_html=True)
-    with b.container(border=True): st.metric('Avaliações',len(ficha))
-    with c.container(border=True): st.metric('Obras avaliadoras',ficha.CDG_OBRA.nunique())
-    medias=ficha[CRITERIOS].mean().reindex(CRITERIOS)
-    nomes_criterios=['Prazo','Segurança','Qualidade','Conformidade','Atendimento']
-    fig=go.Figure()
-    fig.add_trace(go.Bar(y=nomes_criterios,x=[4]*5,orientation='h',marker_color='rgba(148,163,184,0.18)',hoverinfo='skip',showlegend=False))
-    fig.add_trace(go.Bar(y=nomes_criterios,x=medias.fillna(0).tolist(),orientation='h',marker_color=[cor_nota(v) for v in medias],text=[f'{v:.2f}'.replace('.',',') if pd.notna(v) else '' for v in medias],textposition='inside',hovertemplate='%{y}: %{text}<extra></extra>',showlegend=False))
-    for nome,v in zip(nomes_criterios,medias):
-        if pd.isna(v): fig.add_annotation(x=0.08,y=nome,text='Sem avaliação',showarrow=False,xanchor='left',font=dict(color='#94a3b8'))
-    fig.update_layout(barmode='overlay',height=290,margin=dict(l=10,r=10,t=10,b=10),xaxis=dict(range=[0,4],dtick=1,title='Nota'),yaxis=dict(autorange='reversed',title=None))
-    st.plotly_chart(fig,use_container_width=True)
-    st.caption('Escala de cores: 1–1,49 Ruim · 1,50–2,49 Regular · 2,50–3,49 Bom · 3,50–4 Muito bom. Cinza: sem avaliação.')
-    historico=ficha[['CDG_OBRA','MES_REFERENCIA',*CRITERIOS,'NOTA','OBSERVACOES']].sort_values('MES_REFERENCIA',ascending=False).rename(columns={'CDG_OBRA':'Obra','MES_REFERENCIA':'Referência','NOTA':'Nota','OBSERVACOES':'Observações',**dict(zip(CRITERIOS,nomes_criterios))})
-    estilo = historico.style.map(estilo_nota,subset=[*nomes_criterios,'Nota'])
-    historico['Referência'] = historico['Referência'].map(lambda x: str(x)[5:7]+'/'+str(x)[:4] if re.fullmatch(r'\d{4}-\d{2}',str(x)) else str(x))
-    hvisual=historico.copy()
-    for campo in [*nomes_criterios,'Nota']: hvisual[campo]=hvisual[campo].map(fmt_nota)
-    hvisual['Observações']=hvisual['Observações'].fillna('—').replace('', '—')
-    st.dataframe(hvisual.style.apply(lambda col: historico[col.name].map(estilo_nota).tolist(),subset=[*nomes_criterios,'Nota']),hide_index=True,use_container_width=True,height=min(400,38+35*max(1,len(historico))))
-    st.caption('Nota geral: média das avaliações individuais. Respostas vazias e não aplicáveis não entram na média. Cada avaliação tem o mesmo peso.')
-st.divider()
-st.caption('Osborne • Suprimentos | Modelo de consulta • Histórico limitado à base extraída.')
+    evento=st.dataframe(estilizado,hide_index=True,use_container_width=True,height=min(650,38+35*len(tab)),column_config={'Fornecedor':st.column_config.TextColumn('Fornecedor',width='large'),'UF':st.column_config.TextColumn('UF',width='small')},on_select='rerun',selection_mode='single-row',key=chave)
+    linhas=evento.selection.rows
+    selecao = (chave, tuple(linhas))
+    anterior = st.session_state.get('ultima_selecao_modal')
+    st.session_state['ultima_selecao_modal'] = selecao
+    if linhas and selecao != anterior and 0<=linhas[0]<len(tab):
+        registro=tab.iloc[linhas[0]]
+        abrir_ficha(registro,validas[validas.CDG_FORNECEDOR.eq(registro.CDG_FORNECEDOR)])
+st.caption('Osborne · Suprimentos | Histórico limitado à base extraída.')
