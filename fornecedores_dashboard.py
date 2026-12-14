@@ -123,8 +123,13 @@ with vis:
     st.caption('Denominador: base ativa filtrada por cadastro; obra/tipo restringem a fornecedores com histórico observado nesses recortes. Período restringe apenas as OFs e novos cadastros.')
     a,b=st.columns(2)
     with a:
-        ufdata=base.groupby('UF_FORNECEDOR').agg(Cadastrados=('CDG_FORNECEDOR','nunique'),Utilizados=('OFS_PERIODO',lambda s:s.gt(0).sum())).reset_index().sort_values('Cadastrados',ascending=False)
-        fig=px.bar(ufdata,x='UF_FORNECEDOR',y=['Cadastrados','Utilizados'],barmode='group',title='Aproveitamento por UF',color_discrete_sequence=['#a7c7e7',COR]); fig.update_layout(xaxis_title=None,yaxis_title='Fornecedores',legend_title=None,height=350); st.plotly_chart(fig,use_container_width=True)
+        ufdata = (base.assign(UF_GRUPO=base.UF_FORNECEDOR.where(base.UF_FORNECEDOR.isin(['RJ','SP','SC']), 'Outros'))
+                  .groupby('UF_GRUPO').agg(Cadastrados=('CDG_FORNECEDOR','nunique'),
+                                          Utilizados=('OFS_PERIODO',lambda s:s.gt(0).sum()))
+                  .reindex(['RJ','SP','SC','Outros'],fill_value=0).reset_index())
+        fig = px.bar(ufdata,x='UF_GRUPO',y=['Cadastrados','Utilizados'],barmode='group',title='Aproveitamento por UF',color_discrete_sequence=['#a7c7e7',COR],category_orders={'UF_GRUPO':['RJ','SP','SC','Outros']},text_auto=True)
+        fig.update_layout(xaxis_title=None,yaxis_title='Fornecedores',legend_title=None,height=350)
+        st.plotly_chart(fig,use_container_width=True)
     with b:
         r=base.RECENCIA.value_counts().reindex(['Até 30 dias','31–90 dias','91–180 dias','181–365 dias','Mais de 365 dias','Sem histórico'],fill_value=0).rename_axis('Recência').reset_index(name='Fornecedores'); barras(r,'Fornecedores','Recência','Recência até o fim do período',True)
     a,b=st.columns(2)
@@ -150,7 +155,14 @@ with ana:
         nomes=base.set_index('CDG_FORNECEDOR').RAZAO_SOCIAL
         top=rank.head(10).rename('OFs').reset_index(); top['Fornecedor']=top.CDG_FORNECEDOR.map(nomes)+' ('+top.CDG_FORNECEDOR+')'; barras(top,'OFs','Fornecedor','Top 10 fornecedores por OFs',True)
     with b:
-        t=sel.groupby('TIPO_COMPRA').CDG_OF.nunique().reset_index(name='OFs'); barras(t,'TIPO_COMPRA','OFs','Material x serviço')
+        t = sel.groupby('TIPO_COMPRA').agg(**{'OFs distintas':('CDG_OF','nunique'), 'Fornecedores distintos':('CDG_FORNECEDOR','nunique')}).reset_index()
+        if t.empty:
+            st.info('Sem dados para esta seleção.')
+        else:
+            fig = px.bar(t,x='TIPO_COMPRA',y=['OFs distintas','Fornecedores distintos'],barmode='group',title='Material x serviço',color_discrete_sequence=[COR,'#a7c7e7'],category_orders={'TIPO_COMPRA':['Material','Serviço','Não classificado']},text_auto=True)
+            fig.update_layout(xaxis_title=None,yaxis_title='Quantidade',legend_title=None,height=350)
+            st.plotly_chart(fig,use_container_width=True)
+            st.caption('Um fornecedor pode aparecer em mais de um tipo de compra.')
     mensal=sel.assign(Mes=sel.DATA_OF.dt.to_period('M').astype(str)).groupby('Mes').CDG_OF.nunique().reindex(pd.period_range(ini,fim,freq='M').astype(str),fill_value=0).rename_axis('Mês').reset_index(name='OFs')
     barras(mensal,'Mês','OFs','Evolução mensal das OFs')
     obras=sel.groupby('OBRA').agg(OFs=('CDG_OF','nunique'),Fornecedores=('CDG_FORNECEDOR','nunique')).reset_index().sort_values('OFs',ascending=False)
