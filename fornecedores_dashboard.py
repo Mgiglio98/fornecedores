@@ -57,12 +57,17 @@ st.caption(f'Base ativa • Histórico de OFs de {minimo:%d/%m/%Y} a {ref:%d/%m/
 if not tem_status:
     st.warning('Base anterior sem STATUS_OF: os indicadores podem incluir OFs não confirmadas ou canceladas. Substitua pelo relatório da nova query para aplicar os status 4, 5 e 7.')
 
+def limpar_filtros():
+    st.session_state['busca'] = ''
+    for k in ['uf', 'cat', 'tipo', 'obra']:
+        st.session_state[k] = []
+    st.session_state['periodo'] = (
+        max(minimo, ref - pd.DateOffset(months=12)).date(), ref.date()
+    )
+
 with st.sidebar:
     st.header('Filtros')
-    if st.button('Limpar filtros', use_container_width=True):
-        for k in ['busca','uf','cat','periodo','tipo','obra']:
-            st.session_state.pop(k,None)
-        st.rerun()
+    st.button('Limpar filtros', use_container_width=True, on_click=limpar_filtros)
     busca = st.text_input('Fornecedor — razão social, fantasia ou CPF/CNPJ', key='busca')
     uf = st.multiselect('UF do fornecedor', sorted(cadastro.UF_FORNECEDOR.unique()), key='uf')
     categorias = sorted({x.strip() for s in cadastro.CATEGORIAS_FORNECEDOR for x in s.split(',') if x.strip()})
