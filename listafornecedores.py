@@ -197,7 +197,7 @@ else:
     fig=px.bar(medias,x='Nota',y='Critério',orientation='h',text_auto='.2f',range_x=[0,4],color_discrete_sequence=[COR])
     fig.update_layout(height=280,margin=dict(l=10,r=10,t=10,b=10)); st.plotly_chart(fig,use_container_width=True)
     hist=ficha.groupby('MES_REFERENCIA',as_index=False).NOTA.mean()
-    fig=px.line(hist,x='MES_REFERENCIA',y='NOTA',markers=True,range_y=[1,4],labels={'MES_REFERENCIA':'Mês','NOTA':'Nota média'})
+    # fig=px.line(hist,x='MES_REFERENCIA',y='NOTA',markers=True,range_y=[1,4],labels={'MES_REFERENCIA':'Mês','NOTA':'Nota média'})
     st.plotly_chart(fig,use_container_width=True)
     st.dataframe(ficha[['CDG_OBRA','MES_REFERENCIA',*CRITERIOS,'NOTA','OBSERVACOES']].sort_values('MES_REFERENCIA',ascending=False),hide_index=True,use_container_width=True)
     st.caption('Nota geral: média das avaliações individuais. Respostas vazias e não aplicáveis não entram na média. Cada avaliação tem o mesmo peso.')
