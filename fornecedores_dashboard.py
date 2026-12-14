@@ -131,7 +131,7 @@ with vis:
         fig.update_layout(xaxis_title=None,yaxis_title='Fornecedores',legend_title=None,height=350)
         st.plotly_chart(fig,use_container_width=True)
     with b:
-        r=base.RECENCIA.value_counts().reindex(['Até 30 dias','31–90 dias','91–180 dias','181–365 dias','Mais de 365 dias','Sem histórico'],fill_value=0).rename_axis('Recência').reset_index(name='Fornecedores'); barras(r,'Fornecedores','Recência','Recência até o fim do período',True)
+        r=base.RECENCIA.value_counts().reindex(['Até 30 dias','31–90 dias','91–180 dias','181–365 dias','Mais de 365 dias','Sem histórico'],fill_value=0).rename_axis('Recência').reset_index(name='Fornecedores'); barras(r,'Fornecedores','Recência','Tempo desde a última compra',True)
     a,b=st.columns(2)
     with a:
         cats=base.assign(Categoria=base.CATEGORIAS_FORNECEDOR.str.split(',')).explode('Categoria'); cats.Categoria=cats.Categoria.str.strip(); cats=cats[cats.Categoria.ne('')]; cats=cats.groupby('Categoria').CDG_FORNECEDOR.nunique().nlargest(12).reset_index(name='Fornecedores'); barras(cats,'Fornecedores','Categoria','Principais categorias cadastradas',True)
