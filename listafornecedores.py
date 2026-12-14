@@ -3,6 +3,7 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 import plotly.express as px
+import plotly.graph_objects as go
 
 st.set_page_config(page_title='Gestão de Fornecedores | Osborne', page_icon='📦', layout='wide')
 ARQUIVO = Path(__file__).parent / 'PainelFornecedores.xlsx'
@@ -171,35 +172,64 @@ st.divider()
 st.subheader('Lista de fornecedores')
 situacao = st.radio('Utilização', ['Todos','Utilizado','Sem OF no período'],horizontal=True)
 tab = base if situacao == 'Todos' else base[base.SITUACAO.eq(situacao)]
-campos = ['CDG_FORNECEDOR','RAZAO_SOCIAL','NOME_FANTASIA','CPF_CNPJ','UF_FORNECEDOR','CIDADE','CATEGORIAS_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','OFS_MATERIAL','OFS_SERVICO','OFS_NAO_CLASSIFICADAS','ULTIMA_OF','AVALIACAO','QTD_AVALIACOES','OBRAS_AVALIADORAS']
+campos = ['RAZAO_SOCIAL','UF_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','AVALIACAO','QTD_AVALIACOES','OBRAS_AVALIADORAS','CDG_FORNECEDOR','NOME_FANTASIA','CPF_CNPJ','CIDADE','CATEGORIAS_FORNECEDOR','OFS_MATERIAL','OFS_SERVICO','OFS_NAO_CLASSIFICADAS','ULTIMA_OF']
 rotulos = {'CDG_FORNECEDOR':'Código','RAZAO_SOCIAL':'Razão social','NOME_FANTASIA':'Nome fantasia','CPF_CNPJ':'CPF/CNPJ','UF_FORNECEDOR':'UF','CIDADE':'Cidade','CATEGORIAS_FORNECEDOR':'Categorias','CLASSIFICACAO':'Classificação','OFS_PERIODO':'Total de OFs','OFS_MATERIAL':'OFs material','OFS_SERVICO':'OFs serviço','OFS_NAO_CLASSIFICADAS':'OFs não classificadas','ULTIMA_OF':'Última OF','AVALIACAO':'Nota (1–4)','QTD_AVALIACOES':'Avaliações','OBRAS_AVALIADORAS':'Obras avaliadoras'}
 tab = tab[[c for c in campos if c in tab]].sort_values(['OFS_PERIODO','RAZAO_SOCIAL'],ascending=[False,True]).rename(columns=rotulos)
 st.caption(f'{numero(len(tab))} fornecedores encontrados')
-st.dataframe(tab,hide_index=True,use_container_width=True,height=570,column_config={'Última OF':st.column_config.DateColumn('Última OF',format='DD/MM/YYYY'),'Razão social':st.column_config.TextColumn('Razão social',width='large'),'Categorias':st.column_config.TextColumn('Categorias',width='medium')})
+def cor_nota(v):
+    if pd.isna(v): return '#94a3b8'
+    if v < 1.5: return '#c65353'
+    if v < 2.5: return '#d97706'
+    if v < 3.5: return '#397bb5'
+    return '#16865b'
+
+def estilo_nota(v):
+    return f'color: {cor_nota(v)}; font-weight: bold'
+
+visual = tab.copy()
+visual['Código'] = visual['Código'].astype(str).str.lstrip('0').replace('', '0')
+estilizado = visual.style.map(estilo_nota, subset=['Nota (1–4)'])
+st.dataframe(estilizado,hide_index=True,use_container_width=True,
+    height=min(570, 38 + 35 * max(1,len(visual))),
+    column_config={'Última OF':st.column_config.DateColumn('Última OF',format='DD/MM/YYYY'),
+    'Razão social':st.column_config.TextColumn('Razão social',width='large'),
+    'Categorias':st.column_config.TextColumn('Categorias',width='medium'),
+    'Nota (1–4)':st.column_config.NumberColumn('Nota (1–4)',format='%.2f')})
 exportar(tab,'consulta_fornecedores.xlsx')
 st.divider()
 st.subheader('Avaliação de fornecedores')
 if validas.empty:
     st.info('Nenhuma avaliação válida para os filtros selecionados.')
 else:
-    a,b,c=st.columns(3)
-    a.metric('Fornecedores avaliados',validas.CDG_FORNECEDOR.nunique())
-    b.metric('Avaliações recebidas',len(validas))
-    c.metric('Nota média das avaliações',f'{validas.NOTA.mean():.2f} / 4'.replace('.',','))
     nomes=base.set_index('CDG_FORNECEDOR').RAZAO_SOCIAL.to_dict()
     ids=sorted(validas.CDG_FORNECEDOR.unique(),key=lambda x:nomes.get(x,x))
-    escolhido=st.selectbox('Fornecedor avaliado',ids,format_func=lambda x:f'{nomes.get(x,x)} ({x})')
+    if len(ids)>1:
+        a,b,c=st.columns(3)
+        a.metric('Fornecedores avaliados',len(ids))
+        b.metric('Avaliações recebidas',len(validas))
+        c.metric('Nota média das avaliações',f'{validas.NOTA.mean():.2f} / 4'.replace('.',','))
+        escolhido=st.selectbox('Fornecedor avaliado',ids,format_func=lambda x:f'{nomes.get(x,x)} ({str(x).lstrip("0")})')
+    else:
+        escolhido=ids[0]
+        st.markdown(f'**{nomes.get(escolhido,escolhido)}**')
     ficha=validas[validas.CDG_FORNECEDOR.eq(escolhido)]
     a,b,c=st.columns(3)
-    a.metric('Nota consolidada',f'{ficha.NOTA.mean():.2f} / 4'.replace('.',','))
+    nota = ficha.NOTA.mean()
+    a.caption('Nota consolidada')
+    a.markdown(f'<span style="font-size: 2rem; color: {cor_nota(nota)}">{nota:.2f} / 4</span>'.replace(f'{nota:.2f}',f'{nota:.2f}'.replace('.',',')), unsafe_allow_html=True)
     b.metric('Avaliações',len(ficha)); c.metric('Obras avaliadoras',ficha.CDG_OBRA.nunique())
-    medias=ficha[CRITERIOS].mean().dropna().rename('Nota').reset_index().rename(columns={'index':'Critério'})
-    fig=px.bar(medias,x='Nota',y='Critério',orientation='h',text_auto='.2f',range_x=[0,4],color_discrete_sequence=[COR])
-    fig.update_layout(height=280,margin=dict(l=10,r=10,t=10,b=10)); st.plotly_chart(fig,use_container_width=True)
-    hist=ficha.groupby('MES_REFERENCIA',as_index=False).NOTA.mean()
-    # fig=px.line(hist,x='MES_REFERENCIA',y='NOTA',markers=True,range_y=[1,4],labels={'MES_REFERENCIA':'Mês','NOTA':'Nota média'})
-    # st.plotly_chart(fig,use_container_width=True)
-    st.dataframe(ficha[['CDG_OBRA','MES_REFERENCIA',*CRITERIOS,'NOTA','OBSERVACOES']].sort_values('MES_REFERENCIA',ascending=False),hide_index=True,use_container_width=True)
+    medias=ficha[CRITERIOS].mean().reindex(CRITERIOS)
+    nomes_criterios=['Prazo','Segurança','Qualidade','Conformidade','Atendimento']
+    fig=go.Figure()
+    fig.add_trace(go.Bar(y=nomes_criterios,x=[4]*5,orientation='h',marker_color='rgba(148,163,184,0.18)',hoverinfo='skip',showlegend=False))
+    fig.add_trace(go.Bar(y=nomes_criterios,x=medias.fillna(0).tolist(),orientation='h',marker_color=[cor_nota(v) for v in medias],text=[f'{v:.2f}'.replace('.',',') if pd.notna(v) else '' for v in medias],textposition='inside',hovertemplate='%{y}: %{text}<extra></extra>',showlegend=False))
+    for nome,v in zip(nomes_criterios,medias):
+        if pd.isna(v): fig.add_annotation(x=0.08,y=nome,text='Sem avaliação',showarrow=False,xanchor='left',font=dict(color='#94a3b8'))
+    fig.update_layout(barmode='overlay',height=290,margin=dict(l=10,r=10,t=10,b=10),xaxis=dict(range=[0,4],dtick=1,title='Nota'),yaxis=dict(autorange='reversed',title=None))
+    st.plotly_chart(fig,use_container_width=True)
+    st.caption('Escala de cores: 1–1,49 Ruim · 1,50–2,49 Regular · 2,50–3,49 Bom · 3,50–4 Muito bom. Cinza: sem avaliação.')
+    historico=ficha[['CDG_OBRA','MES_REFERENCIA',*CRITERIOS,'NOTA','OBSERVACOES']].sort_values('MES_REFERENCIA',ascending=False).rename(columns={'CDG_OBRA':'Obra','MES_REFERENCIA':'Referência','NOTA':'Nota','OBSERVACOES':'Observações',**dict(zip(CRITERIOS,nomes_criterios))})
+    st.dataframe(historico.style.map(estilo_nota,subset=[*nomes_criterios,'Nota']),hide_index=True,use_container_width=True,height=min(400,38+35*max(1,len(historico))))
     st.caption('Nota geral: média das avaliações individuais. Respostas vazias e não aplicáveis não entram na média. Cada avaliação tem o mesmo peso.')
 st.divider()
 st.caption('Osborne • Suprimentos | Modelo de consulta • Histórico limitado à base extraída.')
