@@ -52,17 +52,22 @@ ref = compras.DATA_OF.max()
 minimo = compras.DATA_OF.min()
 
 st.markdown('### OSBORNE  /  SUPRIMENTOS')
-st.title('Gestão de fornecedores')
+st.title('Consulta de fornecedores')
 st.caption(f'Base ativa • Histórico de OFs de {minimo:%d/%m/%Y} a {ref:%d/%m/%Y} • Referência: última OF disponível')
 if not tem_status:
     st.warning('Base anterior sem STATUS_OF: os indicadores podem incluir OFs não confirmadas ou canceladas. Substitua pelo relatório da nova query para aplicar os status 4, 5 e 7.')
 
+def limpar_filtros():
+    st.session_state['busca'] = ''
+    for k in ['uf', 'cat', 'tipo', 'obra']:
+        st.session_state[k] = []
+    st.session_state['periodo'] = (
+        max(minimo, ref - pd.DateOffset(months=12)).date(), ref.date()
+    )
+
 with st.sidebar:
     st.header('Filtros')
-    if st.button('Limpar filtros', use_container_width=True):
-        for k in ['busca','uf','cat','periodo','tipo','obra']:
-            st.session_state.pop(k,None)
-        st.rerun()
+    st.button('Limpar filtros', use_container_width=True, on_click=limpar_filtros)
     busca = st.text_input('Fornecedor — razão social, fantasia ou CPF/CNPJ', key='busca')
     uf = st.multiselect('UF do fornecedor', sorted(cadastro.UF_FORNECEDOR.unique()), key='uf')
     categorias = sorted({x.strip() for s in cadastro.CATEGORIAS_FORNECEDOR for x in s.split(',') if x.strip()})
@@ -115,48 +120,38 @@ def exportar(d,nome):
     out=BytesIO(); d.to_excel(out,index=False,engine='openpyxl')
     st.download_button('Baixar Excel',out.getvalue(),nome,mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',key=nome)
 
-vis,cad,ana=st.tabs(['Visão geral','Base de fornecedores','Análise de compras'])
-with vis:
-    cols=st.columns(6)
-    for col,(label,val) in zip(cols,[('Fornecedores na base',n),('Utilizados',usados),('Taxa de utilização',f'{usados/n:.1%}' if n else '—'),('Sem OF no período',n-usados),('OFs distintas',total),('Novos no período',novos)]):
-        col.metric(label,val)
-    st.caption('Denominador: base ativa filtrada por cadastro; obra/tipo restringem a fornecedores com histórico observado nesses recortes. Período restringe apenas as OFs e novos cadastros.')
-    a,b=st.columns(2)
-    with a:
-        ufdata=base.groupby('UF_FORNECEDOR').agg(Cadastrados=('CDG_FORNECEDOR','nunique'),Utilizados=('OFS_PERIODO',lambda s:s.gt(0).sum())).reset_index().sort_values('Cadastrados',ascending=False)
-        fig=px.bar(ufdata,x='UF_FORNECEDOR',y=['Cadastrados','Utilizados'],barmode='group',title='Aproveitamento por UF',color_discrete_sequence=['#a7c7e7',COR]); fig.update_layout(xaxis_title=None,yaxis_title='Fornecedores',legend_title=None,height=350); st.plotly_chart(fig,use_container_width=True)
-    with b:
-        r=base.RECENCIA.value_counts().reindex(['Até 30 dias','31–90 dias','91–180 dias','181–365 dias','Mais de 365 dias','Sem histórico'],fill_value=0).rename_axis('Recência').reset_index(name='Fornecedores'); barras(r,'Fornecedores','Recência','Recência até o fim do período',True)
-    a,b=st.columns(2)
-    with a:
-        cats=base.assign(Categoria=base.CATEGORIAS_FORNECEDOR.str.split(',')).explode('Categoria'); cats.Categoria=cats.Categoria.str.strip(); cats=cats[cats.Categoria.ne('')]; cats=cats.groupby('Categoria').CDG_FORNECEDOR.nunique().nlargest(12).reset_index(name='Fornecedores'); barras(cats,'Fornecedores','Categoria','Principais categorias cadastradas',True)
-    with b:
-        st.subheader('Qualidade cadastral e concentração')
-        st.metric('Sem categoria cadastrada',sem_cat,help='Fornecedores sem categoria na base filtrada')
-        st.metric('Fornecedores para atingir 80% das OFs',f'{pareto} / {usados}')
-        st.caption('Pareto calculado por OF distinta de cada fornecedor, sem valores monetários.')
-with cad:
-    st.subheader('Consulta cadastral')
-    situacao=st.radio('Utilização', ['Todos','Utilizado','Sem OF no período'],horizontal=True)
-    tab=base if situacao=='Todos' else base[base.SITUACAO.eq(situacao)]
-    campos=['CDG_FORNECEDOR','RAZAO_SOCIAL','NOME_FANTASIA','CPF_CNPJ','UF_FORNECEDOR','CIDADE','CATEGORIAS_FORNECEDOR','DATA_CADASTRO','OFS_PERIODO','ULTIMA_OF','DIAS_SEM_OF','SITUACAO']
-    tab=tab[[c for c in campos if c in tab]].sort_values('OFS_PERIODO',ascending=False)
-    st.dataframe(tab,hide_index=True,use_container_width=True,column_config={'DATA_CADASTRO':st.column_config.DateColumn('Cadastro',format='DD/MM/YYYY'),'ULTIMA_OF':st.column_config.DateColumn('Última OF',format='DD/MM/YYYY')})
-    exportar(tab,'fornecedores_filtrados.xlsx')
-    st.caption('Contatos omitidos da interface e exportação por segurança; disponibilizar apenas após definir acesso interno.')
-with ana:
-    a,b=st.columns(2)
-    with a:
-        nomes=base.set_index('CDG_FORNECEDOR').RAZAO_SOCIAL
-        top=rank.head(10).rename('OFs').reset_index(); top['Fornecedor']=top.CDG_FORNECEDOR.map(nomes)+' ('+top.CDG_FORNECEDOR+')'; barras(top,'OFs','Fornecedor','Top 10 fornecedores por OFs',True)
-    with b:
-        t=sel.groupby('TIPO_COMPRA').CDG_OF.nunique().reset_index(name='OFs'); barras(t,'TIPO_COMPRA','OFs','Material x serviço')
-    mensal=sel.assign(Mes=sel.DATA_OF.dt.to_period('M').astype(str)).groupby('Mes').CDG_OF.nunique().reindex(pd.period_range(ini,fim,freq='M').astype(str),fill_value=0).rename_axis('Mês').reset_index(name='OFs')
-    barras(mensal,'Mês','OFs','Evolução mensal das OFs')
-    obras=sel.groupby('OBRA').agg(OFs=('CDG_OF','nunique'),Fornecedores=('CDG_FORNECEDOR','nunique')).reset_index().sort_values('OFs',ascending=False)
-    st.subheader('Utilização por empreendimento'); st.dataframe(obras,hide_index=True,use_container_width=True)
-    st.subheader('Histórico de ordens de fornecimento')
-    campos=['CDG_OF','DATA_OF','CDG_FORNECEDOR','RAZAO_SOCIAL','OBRA','TIPO_COMPRA','STATUS_OF']
-    hist=sel[[c for c in campos if c in sel]].sort_values('DATA_OF',ascending=False)
-    st.dataframe(hist,hide_index=True,use_container_width=True,column_config={'DATA_OF':st.column_config.DateColumn('Data OF',format='DD/MM/YYYY')}); exportar(hist,'historico_ofs.xlsx')
-st.divider(); st.caption('Osborne • Suprimentos | V1 • Sem indicadores financeiros | Ausência de histórico não significa ausência de compras antes da extração.')
+# Classificação por compras no período, respeitando os filtros ativos.
+contagens = sel.groupby(['CDG_FORNECEDOR','TIPO_COMPRA']).CDG_OF.nunique().unstack(fill_value=0)
+for tipo_nome, campo in [('Material','OFS_MATERIAL'),('Serviço','OFS_SERVICO'),('Não classificado','OFS_NAO_CLASSIFICADAS')]:
+    serie = contagens[tipo_nome] if tipo_nome in contagens else pd.Series(dtype=int)
+    base[campo] = base.CDG_FORNECEDOR.map(serie).fillna(0).astype(int)
+m = base.OFS_MATERIAL.gt(0)
+s = base.OFS_SERVICO.gt(0)
+base['CLASSIFICACAO'] = 'Sem OF no período'
+base.loc[base.OFS_PERIODO.gt(0),'CLASSIFICACAO'] = 'Não classificado'
+base.loc[m,'CLASSIFICACAO'] = 'Material'
+base.loc[s,'CLASSIFICACAO'] = 'Serviço'
+base.loc[m & s,'CLASSIFICACAO'] = 'Material e Serviço'
+base['AVALIACAO'] = 'Não disponível'
+
+def numero(v):
+    return f'{v:,}'.replace(',', '.')
+
+for col,(label,val) in zip(st.columns(5), [('Fornecedores na base',n),('Utilizados',usados),('Material',int(m.sum())),('Serviço',int(s.sum())),('OFs distintas',total)]):
+    col.metric(label,numero(val))
+st.caption('Material e serviço podem incluir o mesmo fornecedor. Classificação baseada no usuário emissor das OFs do período selecionado.')
+st.divider()
+st.subheader('Lista de fornecedores')
+situacao = st.radio('Utilização', ['Todos','Utilizado','Sem OF no período'],horizontal=True)
+tab = base if situacao == 'Todos' else base[base.SITUACAO.eq(situacao)]
+campos = ['CDG_FORNECEDOR','RAZAO_SOCIAL','NOME_FANTASIA','CPF_CNPJ','UF_FORNECEDOR','CIDADE','CATEGORIAS_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','OFS_MATERIAL','OFS_SERVICO','OFS_NAO_CLASSIFICADAS','ULTIMA_OF','AVALIACAO']
+rotulos = {'CDG_FORNECEDOR':'Código','RAZAO_SOCIAL':'Razão social','NOME_FANTASIA':'Nome fantasia','CPF_CNPJ':'CPF/CNPJ','UF_FORNECEDOR':'UF','CIDADE':'Cidade','CATEGORIAS_FORNECEDOR':'Categorias','CLASSIFICACAO':'Classificação','OFS_PERIODO':'Total de OFs','OFS_MATERIAL':'OFs material','OFS_SERVICO':'OFs serviço','OFS_NAO_CLASSIFICADAS':'OFs não classificadas','ULTIMA_OF':'Última OF','AVALIACAO':'Avaliação'}
+tab = tab[[c for c in campos if c in tab]].sort_values(['OFS_PERIODO','RAZAO_SOCIAL'],ascending=[False,True]).rename(columns=rotulos)
+st.caption(f'{numero(len(tab))} fornecedores encontrados')
+st.dataframe(tab,hide_index=True,use_container_width=True,height=570,column_config={'Última OF':st.column_config.DateColumn('Última OF',format='DD/MM/YYYY'),'Razão social':st.column_config.TextColumn('Razão social',width='large'),'Categorias':st.column_config.TextColumn('Categorias',width='medium')})
+exportar(tab,'consulta_fornecedores.xlsx')
+with st.expander('Avaliação de fornecedores — integração futura'):
+    st.info('A avaliação qualitativa ainda não está integrada. Nenhuma nota é atribuída nesta versão.')
+    st.write('Espaço reservado para consolidar as avaliações mensais das obras por fornecedor.')
+st.divider()
+st.caption('Osborne • Suprimentos | Modelo de consulta • Histórico limitado à base extraída.')
