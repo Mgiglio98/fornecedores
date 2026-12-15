@@ -308,7 +308,7 @@ else:
         localeText={'noRowsToShow':'Nenhum fornecedor encontrado'})
     evento = AgGrid(visual, gridOptions=gb.build(),
         height=min(650, 40+35*len(tab)), theme='streamlit',
-        update_on=['rowDoubleClicked'], allow_unsafe_jscode=True,
+        update_on=['selectionChanged'], allow_unsafe_jscode=True,
         key=chave)
     linhas = evento.selected_rows
     if linhas is not None and len(linhas):
