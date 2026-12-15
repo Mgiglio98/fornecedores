@@ -3,6 +3,7 @@ import re
 from io import BytesIO
 import pandas as pd
 import streamlit as st
+from st_aggrid import AgGrid, GridOptionsBuilder, JsCode
 import plotly.express as px
 import plotly.graph_objects as go
 
@@ -158,7 +159,7 @@ ARQ_AV = Path(__file__).parent / 'AvaliacoesFornecedores.xlsx'
 def carregar_av(path, versao):
     a = pd.read_excel(path, sheet_name='Avaliacoes', dtype={'CDG_FORNECEDOR':str,'CDG_OBRA':str,'MES_REFERENCIA':str})
     for c in CRITERIOS:
-        a[c] = pd.to_numeric(a[c], errors='coerce').where(lambda x:x.between(1,4))
+        a[c] = pd.to_numeric(a[c], errors='coerce').where(lambda x:x.between(1,4)) * 3 - 2
     a['NOTA'] = a[CRITERIOS].mean(axis=1)
     return a
 av = pd.DataFrame(columns=['CDG_FORNECEDOR','CDG_OBRA','MES_REFERENCIA','NOTA',*CRITERIOS,'OBSERVACOES'])
@@ -192,9 +193,9 @@ def numero(v):
 
 def faixa(v):
     if pd.isna(v): return 'Sem avaliação'
-    if v < 1.5: return 'Ruim'
-    if v < 2.5: return 'Regular'
-    if v < 3.5: return 'Bom'
+    if v < 2.5: return 'Ruim'
+    if v < 5.5: return 'Regular'
+    if v < 8.5: return 'Bom'
     return 'Muito bom'
 
 def cor_nota(v):
@@ -214,11 +215,11 @@ sel = sel[sel.CDG_FORNECEDOR.isin(base.CDG_FORNECEDOR)]
 validas = validas[validas.CDG_FORNECEDOR.isin(base.CDG_FORNECEDOR)]
 tab = (base if situacao == 'Todos' else base[base.SITUACAO.eq(situacao)]).sort_values(['OFS_PERIODO','RAZAO_SOCIAL'],ascending=[False,True]).reset_index(drop=True)
 campos = ['RAZAO_SOCIAL','UF_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','AVALIACAO']
-rotulos = dict(zip(campos,['Fornecedor','UF','Tipo','OFs','Nota (1–4)']))
+rotulos = dict(zip(campos,['Fornecedor','UF','Tipo','OFs','Nota (1–10)']))
 visual = tab[campos].rename(columns=rotulos).copy()
-visual['Nota (1–4)'] = visual['Nota (1–4)'].map(fmt_nota)
-cores = tab.AVALIACAO.map(estilo_nota)
-estilizado = visual.style.apply(lambda col: cores.tolist(), subset=['Nota (1–4)'])
+# Nota numérica para permitir ordenação correta; código oculto identifica a linha.
+visual['ID_FORNECEDOR'] = tab.CDG_FORNECEDOR.astype(str)
+visual = visual.astype(object).where(pd.notna(visual), None)
 import hashlib
 assinatura = hashlib.sha256(pd.util.hash_pandas_object(tab[['CDG_FORNECEDOR',*campos]],index=False).values.tobytes()).hexdigest()[:16]
 chave = f"lista_{assinatura}_{st.session_state.get('geracao_tabela',0)}"
@@ -226,11 +227,15 @@ extras = ['CDG_FORNECEDOR','NOME_FANTASIA','CPF_CNPJ','CIDADE','MUNICIPIO','CATE
 a,b = st.columns([5,1],vertical_alignment='center')
 with a:
     st.subheader('Fornecedores')
-    st.caption(f'{numero(len(tab))} encontrados · Selecione uma linha para abrir os detalhes.')
+    st.caption(f'{numero(len(tab))} encontrados · Clique duas vezes sobre um fornecedor para abrir os detalhes.')
 with b:
     exportar(tab[[c for c in campos+extras if c in tab]].rename(columns=rotulos),'consulta_fornecedores.xlsx')
 
-@st.dialog('Detalhes do fornecedor', width='large')
+def fechar_ficha():
+    st.session_state['geracao_tabela'] = st.session_state.get('geracao_tabela', 0) + 1
+    st.session_state.pop('ultima_selecao_modal', None)
+
+@st.dialog('Detalhes do fornecedor', width='large', on_dismiss=fechar_ficha)
 def abrir_ficha(registro, ficha):
     def dado(campo):
         v=registro.get(campo)
@@ -239,7 +244,7 @@ def abrir_ficha(registro, ficha):
     st.caption(f"{dado('UF_FORNECEDOR')} · {dado('CLASSIFICACAO')} · Código {dado('CDG_FORNECEDOR').lstrip('0')}")
     a,b,c=st.columns(3)
     a.metric('OFs no período',numero(registro.OFS_PERIODO))
-    b.metric('Nota consolidada',fmt_nota(registro.AVALIACAO)+' / 4' if pd.notna(registro.AVALIACAO) else '—')
+    b.metric('Nota consolidada',fmt_nota(registro.AVALIACAO)+' / 10' if pd.notna(registro.AVALIACAO) else '—')
     c.metric('Avaliações',numero(registro.QTD_AVALIACOES))
     a,b=st.columns([1,1.6])
     with a:
@@ -259,11 +264,11 @@ def abrir_ficha(registro, ficha):
             medias=ficha[CRITERIOS].mean().reindex(CRITERIOS)
             nomes=['Prazo','Segurança','Qualidade','Conformidade','Atendimento']
             fig=go.Figure()
-            fig.add_bar(y=nomes,x=[4]*5,orientation='h',marker_color='#e9edf2',hoverinfo='skip',showlegend=False)
+            fig.add_bar(y=nomes,x=[10]*5,orientation='h',marker_color='#e9edf2',hoverinfo='skip',showlegend=False)
             fig.add_bar(y=nomes,x=medias.fillna(0),orientation='h',marker_color=[cor_nota(v) for v in medias],text=[fmt_nota(v) if pd.notna(v) else '' for v in medias],textposition='inside',insidetextfont=dict(color='white'),hovertemplate='%{y}: %{text}<extra></extra>',showlegend=False)
             for nome,v in zip(nomes,medias):
                 if pd.isna(v): fig.add_annotation(x=.08,y=nome,text='Sem avaliação',showarrow=False,xanchor='left',font=dict(color='#64748b'))
-            fig.update_layout(barmode='overlay',height=225,margin=dict(l=0,r=5,t=5,b=10),xaxis=dict(range=[0,4],dtick=1),yaxis=dict(autorange='reversed'))
+            fig.update_layout(barmode='overlay',height=225,margin=dict(l=0,r=5,t=5,b=10),xaxis=dict(range=[0,10],dtick=2),yaxis=dict(autorange='reversed'))
             st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
     with st.expander('Dados cadastrais'):
         st.write('**Nome fantasia:**',dado('NOME_FANTASIA'))
@@ -279,18 +284,41 @@ def abrir_ficha(registro, ficha):
             st.dataframe(hist,hide_index=True,use_container_width=True)
             st.caption('Média das avaliações individuais, com pesos iguais. Respostas vazias ou não aplicáveis não entram na média.')
     if st.button('Fechar',use_container_width=True):
-        st.session_state['geracao_tabela']=st.session_state.get('geracao_tabela',0)+1
+        fechar_ficha()
         st.rerun()
 
 if tab.empty:
     st.info('Nenhum fornecedor encontrado.')
 else:
-    evento=st.dataframe(estilizado,hide_index=True,use_container_width=True,height=min(650,38+35*len(tab)),column_config={'Fornecedor':st.column_config.TextColumn('Fornecedor',width='large'),'UF':st.column_config.TextColumn('UF',width='small')},on_select='rerun',selection_mode='single-row',key=chave)
-    linhas=evento.selection.rows
-    selecao = (chave, tuple(linhas))
-    anterior = st.session_state.get('ultima_selecao_modal')
-    st.session_state['ultima_selecao_modal'] = selecao
-    if linhas and selecao != anterior and 0<=linhas[0]<len(tab):
-        registro=tab.iloc[linhas[0]]
-        abrir_ficha(registro,validas[validas.CDG_FORNECEDOR.eq(registro.CDG_FORNECEDOR)])
+    gb = GridOptionsBuilder.from_dataframe(visual)
+    gb.configure_default_column(sortable=True, resizable=True, filter=False, suppressMovable=True)
+    gb.configure_column('Fornecedor', flex=4, minWidth=260)
+    gb.configure_column('UF', flex=1, minWidth=65, maxWidth=100)
+    gb.configure_column('Tipo', flex=2, minWidth=155)
+    gb.configure_column('OFs', flex=1, minWidth=80, type=['numericColumn'])
+    gb.configure_column('ID_FORNECEDOR', hide=True, suppressColumnsToolPanel=True)
+    gb.configure_column('Nota (1–10)', flex=1, minWidth=115, type=['numericColumn'],
+        valueFormatter=JsCode("""function(p) { return p.value == null ? '—' : Number(p.value).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2}); }"""),
+        cellStyle=JsCode("""function(p) { const v=p.value; return {fontWeight:'bold', color:v==null?'#94a3b8':v<2.5?'#c65353':v<5.5?'#d97706':v<8.5?'#397bb5':'#16865b'}; }"""))
+    gb.configure_grid_options(
+        rowSelection={'mode':'singleRow','checkboxes':False,'enableClickSelection':False},
+        getRowId=JsCode("function(p) { return String(p.data.ID_FORNECEDOR); }"),
+        onRowDoubleClicked=JsCode("function(e) { e.node.setSelected(true, true); }"),
+        suppressCellFocus=True, rowHeight=35, headerHeight=38,
+        localeText={'noRowsToShow':'Nenhum fornecedor encontrado'})
+    evento = AgGrid(visual, gridOptions=gb.build(),
+        height=min(650, 40+35*len(tab)), theme='streamlit',
+        update_on=['rowDoubleClicked'], allow_unsafe_jscode=True,
+        key=chave)
+    linhas = evento.selected_rows
+    if linhas is not None and len(linhas):
+        linha = linhas.iloc[0] if isinstance(linhas, pd.DataFrame) else linhas[0]
+        codigo = str(linha['ID_FORNECEDOR'])
+        selecao = (chave, codigo)
+        if selecao != st.session_state.get('ultima_selecao_modal'):
+            st.session_state['ultima_selecao_modal'] = selecao
+            registros = tab[tab.CDG_FORNECEDOR.astype(str).eq(codigo)]
+            if not registros.empty:
+                registro = registros.iloc[0]
+                abrir_ficha(registro, validas[validas.CDG_FORNECEDOR.eq(registro.CDG_FORNECEDOR)])
 st.caption('Osborne · Suprimentos | Histórico limitado à base extraída.')
