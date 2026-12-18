@@ -213,7 +213,7 @@ if situacao_av == 'Não avaliados': base = base[base.AVALIACAO.isna()]
 if faixas_av: base = base[base.FAIXA_AV.isin(faixas_av)]
 sel = sel[sel.CDG_FORNECEDOR.isin(base.CDG_FORNECEDOR)]
 validas = validas[validas.CDG_FORNECEDOR.isin(base.CDG_FORNECEDOR)]
-tab = (base if situacao == 'Todos' else base[base.SITUACAO.eq(situacao)]).sort_values(['OFS_PERIODO','RAZAO_SOCIAL'],ascending=[False,True]).reset_index(drop=True)
+tab = (base if situacao == 'Todos' else base[base.SITUACAO.eq(situacao)]).sort_values(['AVALIACAO', 'OFS_PERIODO', 'RAZAO_SOCIAL'], ascending=[False, False, True], na_position='last').reset_index(drop=True)
 campos = ['RAZAO_SOCIAL','UF_FORNECEDOR','CLASSIFICACAO','OFS_PERIODO','AVALIACAO']
 rotulos = dict(zip(campos,['Fornecedor','UF','Tipo','OFs','Nota (1–10)']))
 visual = tab[campos].rename(columns=rotulos).copy()
